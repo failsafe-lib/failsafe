@@ -172,11 +172,13 @@ class TimedCircuitStats implements CircuitStats {
 
   @Override
   public synchronized void reset() {
-    long startTimeMillis = clock.currentTimeMillis();
-    for (Bucket bucket : buckets) {
-      bucket.reset(startTimeMillis);
-      startTimeMillis += bucketSizeMillis;
-    }
+    reset(clock.currentTimeMillis());
+  }
+
+  private void reset(long startTimeMillis) {
+    for (Bucket bucket : buckets)
+      bucket.reset(-1);
+    buckets[0].startTimeMillis = startTimeMillis;
     summary.reset();
     currentIndex = 0;
   }
@@ -206,7 +208,8 @@ class TimedCircuitStats implements CircuitStats {
         } while (bucketsToMove > 0);
       } else {
         // Reset all buckets
-        reset();
+        reset(currentTime);
+        return buckets[currentIndex];
       }
     }
 
