@@ -18,6 +18,7 @@ package dev.failsafe;
 import org.testng.annotations.Test;
 
 import java.time.Duration;
+import java.util.function.LongSupplier;
 
 import static dev.failsafe.testing.Asserts.assertThrows;
 import static org.testng.Assert.*;
@@ -25,24 +26,36 @@ import static org.testng.Assert.*;
 @Test
 public class CircuitBreakerBuilderTest {
   public void shouldCreateBuilderFromExistingConfig() {
+    LongSupplier timeSource = () -> 0;
     CircuitBreakerConfig<Object> initialConfig = CircuitBreaker.builder()
       .withDelay(Duration.ofMillis(55))
+      .withTimeSource(timeSource)
       .withFailureThreshold(10, 15)
       .withSuccessThreshold(20, 30)
       .onClose(e -> {
-      }).config;
-    CircuitBreakerConfig<Object> newConfig = CircuitBreaker.builder(initialConfig).config;
+      }).build().getConfig();
+    CircuitBreakerBuilder<Object> newBuilder = CircuitBreaker.builder(initialConfig);
+    CircuitBreakerConfig<Object> newConfig = newBuilder.build().getConfig();
     assertEquals(newConfig.delay, Duration.ofMillis(55));
     assertEquals(newConfig.failureThreshold, 10);
     assertEquals(newConfig.failureThresholdingCapacity, 15);
     assertEquals(newConfig.successThreshold, 20);
     assertEquals(newConfig.successThresholdingCapacity, 30);
     assertNotNull(newConfig.closeListener);
+    assertSame(newConfig.getTimeSource(), timeSource);
+
+    newBuilder.withTimeSource(() -> 1);
+    assertSame(initialConfig.getTimeSource(), timeSource);
+    assertSame(newConfig.getTimeSource(), timeSource);
   }
 
   public void shouldRequireValidDelay() {
     assertThrows(() -> CircuitBreaker.builder().withDelay(null), NullPointerException.class);
     assertThrows(() -> CircuitBreaker.builder().withDelay(Duration.ofMillis(-1)), IllegalArgumentException.class);
+  }
+
+  public void shouldRequireValidTimeSource() {
+    assertThrows(() -> CircuitBreaker.builder().withTimeSource(null), NullPointerException.class);
   }
 
   public void shouldRequireValidFailureThreshold() {

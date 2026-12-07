@@ -139,17 +139,41 @@ public class TimedCircuitStatsTest extends CircuitStatsTest {
     // Skip all buckets, starting at 1 again
     int startTime = 22500;
     clock.set(startTime);
-    stats.getCurrentBucket();
+    assertEquals(stats.getCurrentBucket().startTimeMillis, startTime);
     assertEquals(stats.currentIndex, 0);
-    for (Bucket bucket : stats.buckets) {
-      assertEquals(bucket.startTimeMillis, startTime);
-      assertEquals(bucket.successes, 0);
-      assertEquals(bucket.failures, 0);
-      startTime += 1000;
-    }
+    assertValues(stats, b(startTime, 0, 0), b(-1, 0, 0), b(-1, 0, 0), b(-1, 0, 0));
     assertEquals(stats.getSuccessRate(), 0);
     assertEquals(stats.getFailureRate(), 0);
     assertEquals(stats.getExecutionCount(), 0);
+  }
+
+  public void shouldAdvanceBucketsFromFullWindowReset() {
+    stats = new TimedCircuitStats(10, Duration.ofSeconds(30), clock, null);
+    clock.set(3000);
+    stats.recordFailure();
+    clock.set(36000);
+    stats.recordFailure();
+    assertEquals(stats.currentIndex, 0);
+    assertEquals(stats.buckets[0].startTimeMillis, 36000);
+
+    clock.set(39000);
+    stats.recordSuccess();
+    assertEquals(stats.getExecutionCount(), 2);
+    assertEquals(stats.getFailureCount(), 1);
+    assertEquals(stats.currentIndex, 1);
+    assertEquals(stats.getCurrentBucket().startTimeMillis, 39000);
+
+    clock.set(42000);
+    stats.recordSuccess();
+    assertEquals(stats.getExecutionCount(), 3);
+    assertEquals(stats.currentIndex, 2);
+    assertEquals(stats.getCurrentBucket().startTimeMillis, 42000);
+
+    clock.set(66000);
+    stats.recordSuccess();
+    assertEquals(stats.getFailureCount(), 0);
+    assertEquals(stats.currentIndex, 0);
+    assertEquals(stats.getCurrentBucket().startTimeMillis, 66000);
   }
 
   public void testCopyToEqualSizedStats() {

@@ -24,6 +24,7 @@ import dev.failsafe.internal.util.Assert;
 import dev.failsafe.internal.util.Durations;
 
 import java.time.Duration;
+import java.util.function.LongSupplier;
 
 /**
  * Builds {@link CircuitBreaker} instances.
@@ -116,6 +117,36 @@ public class CircuitBreakerBuilder<R>
     delay = Durations.ofSafeNanos(delay);
     Assert.isTrue(delay.toNanos() >= 0, "delay must be >= 0");
     config.delay = delay;
+    return this;
+  }
+
+  /**
+   * Sets the time source for the OPEN state delay and time based failure thresholding. A controllable source allows
+   * tests to advance time without waiting.
+   * <p>
+   * The source must be threadsafe and non-blocking. It must supply monotonic nanosecond readings from a fixed,
+   * arbitrary origin, like {@link System#nanoTime()}. The breaker may call the source while holding internal locks,
+   * so the source must avoid re-entering the breaker or acquiring locks that could cause lock-order inversion.
+   * Time based failure thresholding uses millisecond granularity.
+   * </p>
+   * <pre>{@code
+   * AtomicLong nanoTime = new AtomicLong();
+   * Duration delay = Duration.ofSeconds(5);
+   * CircuitBreaker<Object> breaker = CircuitBreaker.builder()
+   *   .withDelay(delay)
+   *   .withTimeSource(nanoTime::get)
+   *   .build();
+   * breaker.open();
+   * nanoTime.addAndGet(delay.toNanos());
+   * breaker.tryAcquirePermit();
+   * }</pre>
+   *
+   * @param timeSource The source of nanosecond readings
+   * @throws NullPointerException if {@code timeSource} is null
+   * @see CircuitBreakerConfig#getTimeSource()
+   */
+  public CircuitBreakerBuilder<R> withTimeSource(LongSupplier timeSource) {
+    config.timeSource = Assert.notNull(timeSource, "timeSource");
     return this;
   }
 

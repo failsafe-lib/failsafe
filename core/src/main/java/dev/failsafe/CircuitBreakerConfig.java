@@ -19,6 +19,7 @@ import dev.failsafe.event.EventListener;
 import dev.failsafe.event.CircuitBreakerStateChangedEvent;
 
 import java.time.Duration;
+import java.util.function.LongSupplier;
 
 /**
  * Configuration for a {@link CircuitBreaker}.
@@ -42,6 +43,8 @@ public class CircuitBreakerConfig<R> extends DelayablePolicyConfig<R> {
   int successThreshold;
   int successThresholdingCapacity;
 
+  LongSupplier timeSource;
+
   // Listeners
   EventListener<CircuitBreakerStateChangedEvent> openListener;
   EventListener<CircuitBreakerStateChangedEvent> halfOpenListener;
@@ -59,6 +62,7 @@ public class CircuitBreakerConfig<R> extends DelayablePolicyConfig<R> {
     failureThresholdingPeriod = config.failureThresholdingPeriod;
     successThreshold = config.successThreshold;
     successThresholdingCapacity = config.successThresholdingCapacity;
+    timeSource = config.timeSource;
     openListener = config.openListener;
     halfOpenListener = config.halfOpenListener;
     closeListener = config.closeListener;
@@ -72,6 +76,17 @@ public class CircuitBreakerConfig<R> extends DelayablePolicyConfig<R> {
    */
   public Duration getDelay() {
     return delay;
+  }
+
+  /**
+   * Returns the configured nanosecond time source, or {@code null} if the breaker uses the default system time
+   * sources. By default, the OPEN state delay uses {@link System#nanoTime()} and time based failure thresholding
+   * uses {@link System#currentTimeMillis()}.
+   *
+   * @see CircuitBreakerBuilder#withTimeSource(LongSupplier)
+   */
+  public LongSupplier getTimeSource() {
+    return timeSource;
   }
 
   /**

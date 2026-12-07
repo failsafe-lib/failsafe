@@ -20,59 +20,55 @@ import dev.failsafe.CircuitBreaker.State;
 import org.testng.annotations.Test;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.testng.Assert.*;
 
 @Test
 public class OpenStateTest {
-  public void testTryAcquirePermit() throws Throwable {
+  public void shouldAllowPermitAtDelay() {
     // Given
-    CircuitBreakerImpl<Object> breaker = (CircuitBreakerImpl<Object>) CircuitBreaker.builder()
-      .withDelay(Duration.ofMillis(100))
-      .build();
-    breaker.open();
-    OpenState<Object> state = new OpenState<>(breaker, new ClosedState<>(breaker), breaker.getConfig().getDelay());
-    assertTrue(breaker.isOpen());
-    assertFalse(state.tryAcquirePermit());
-
-    // When
-    Thread.sleep(110);
-
-    // Then
-    assertTrue(state.tryAcquirePermit());
-    assertEquals(breaker.getState(), State.HALF_OPEN);
-  }
-
-  public void testRemainingDelay() throws Throwable {
-    // Given
-    CircuitBreakerImpl<Object> breaker = (CircuitBreakerImpl<Object>) CircuitBreaker.builder()
-      .withDelay(Duration.ofSeconds(1))
-      .build();
-    OpenState<Object> state = new OpenState<>(breaker, new ClosedState<>(breaker), breaker.getConfig().getDelay());
-
-    // When / Then
-    long remainingDelayMillis = state.getRemainingDelay().toMillis();
-    assertTrue(remainingDelayMillis < 1000);
-    assertTrue(remainingDelayMillis > 0);
-
-    Thread.sleep(110);
-    remainingDelayMillis = state.getRemainingDelay().toMillis();
-    assertTrue(remainingDelayMillis < 900);
-    assertTrue(remainingDelayMillis > 0);
-  }
-
-  public void testNoRemainingDelay() throws Throwable {
-    // Given
-    CircuitBreakerImpl<Object> breaker = (CircuitBreakerImpl<Object>) CircuitBreaker.builder()
-      .withDelay(Duration.ofMillis(10))
+    Duration delay = Duration.ofMillis(100);
+    AtomicLong nanoTime = new AtomicLong(Long.MAX_VALUE);
+    CircuitBreaker<Object> breaker = CircuitBreaker.builder()
+      .withDelay(delay)
+      .withTimeSource(nanoTime::get)
       .build();
     assertEquals(breaker.getRemainingDelay(), Duration.ZERO);
+    breaker.open();
+    assertEquals(breaker.getRemainingDelay(), delay);
+
+    // Just before the delay expires, even after the nanosecond reading wraps
+    nanoTime.addAndGet(delay.toNanos() - 1);
+    assertEquals(breaker.getRemainingDelay(), Duration.ofNanos(1));
+    assertFalse(breaker.tryAcquirePermit());
+    assertEquals(breaker.getState(), State.OPEN);
+
+    // Exactly at the delay boundary
+    nanoTime.incrementAndGet();
+    assertEquals(breaker.getRemainingDelay(), Duration.ZERO);
+    assertEquals(breaker.getState(), State.OPEN);
+    assertTrue(breaker.tryAcquirePermit());
+    assertEquals(breaker.getState(), State.HALF_OPEN);
+    assertEquals(breaker.getRemainingDelay(), Duration.ZERO);
+  }
+
+  public void shouldAllowPermitAfterDelay() {
+    // Given
+    Duration delay = Duration.ofMillis(10);
+    AtomicLong nanoTime = new AtomicLong();
+    CircuitBreaker<Object> breaker = CircuitBreaker.builder()
+      .withDelay(delay)
+      .withTimeSource(nanoTime::get)
+      .build();
+    breaker.open();
 
     // When
-    OpenState<Object> state = new OpenState<>(breaker, new ClosedState<>(breaker), breaker.getConfig().getDelay());
-    Thread.sleep(50);
+    nanoTime.addAndGet(delay.toNanos() + 1);
 
     // Then
-    assertEquals(state.getRemainingDelay().toMillis(), 0);
+    assertEquals(breaker.getRemainingDelay(), Duration.ZERO);
+    assertTrue(breaker.tryAcquirePermit());
+    assertEquals(breaker.getState(), State.HALF_OPEN);
   }
 }
