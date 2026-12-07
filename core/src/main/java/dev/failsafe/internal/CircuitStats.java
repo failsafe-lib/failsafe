@@ -16,7 +16,7 @@
 package dev.failsafe.internal;
 
 import dev.failsafe.CircuitBreaker;
-import dev.failsafe.internal.TimedCircuitStats.Clock;
+import dev.failsafe.CircuitBreakerConfig;
 
 /**
  * Stats for a circuit breaker.
@@ -24,9 +24,9 @@ import dev.failsafe.internal.TimedCircuitStats.Clock;
 interface CircuitStats {
   static CircuitStats create(CircuitBreaker<?> breaker, int capacity, boolean supportsTimeBased,
     CircuitStats oldStats) {
-    if (supportsTimeBased && breaker.getConfig().getFailureThresholdingPeriod() != null)
-      return new TimedCircuitStats(TimedCircuitStats.DEFAULT_BUCKET_COUNT,
-        breaker.getConfig().getFailureThresholdingPeriod(), new Clock(), oldStats);
+    CircuitBreakerConfig<?> config = breaker.getConfig();
+    if (supportsTimeBased && config.getFailureThresholdingPeriod() != null)
+      return TimedCircuitStats.create(config.getFailureThresholdingPeriod(), config.getTimeSource(), oldStats);
     else if (capacity > 1) {
       return new CountingCircuitStats(capacity, oldStats);
     } else {

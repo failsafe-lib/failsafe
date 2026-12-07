@@ -17,6 +17,8 @@ package dev.failsafe.internal;
 
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 /**
  * A CircuitStats implementation that counts execution results within a time period, and buckets results to
@@ -33,6 +35,26 @@ class TimedCircuitStats implements CircuitStats {
   final Bucket[] buckets;
   private final Stat summary;
   volatile int currentIndex;
+
+  static TimedCircuitStats create(Duration thresholdingPeriod, LongSupplier timeSource, CircuitStats oldStats) {
+    Clock clock;
+    if (oldStats instanceof TimedCircuitStats) {
+      // Keep the same time origin as the copied buckets.
+      clock = ((TimedCircuitStats) oldStats).clock;
+    } else if (timeSource == null) {
+      clock = new Clock();
+    } else {
+      clock = new Clock() {
+        private final long startTime = timeSource.getAsLong();
+
+        @Override
+        long currentTimeMillis() {
+          return TimeUnit.NANOSECONDS.toMillis(timeSource.getAsLong() - startTime);
+        }
+      };
+    }
+    return new TimedCircuitStats(DEFAULT_BUCKET_COUNT, thresholdingPeriod, clock, oldStats);
+  }
 
   public TimedCircuitStats(int bucketCount, Duration thresholdingPeriod, Clock clock, CircuitStats oldStats) {
     this.clock = clock;

@@ -18,19 +18,24 @@ package dev.failsafe.internal;
 import dev.failsafe.CircuitBreaker.State;
 
 import java.time.Duration;
+import java.util.function.LongSupplier;
 
 class OpenState<R> extends CircuitState<R> {
-  private final long startTime = System.nanoTime();
+  private final LongSupplier timeSource;
+  private final long startTime;
   private final long delayNanos;
 
   public OpenState(CircuitBreakerImpl<R> breaker, CircuitState<R> previousState, Duration delay) {
     super(breaker, previousState.stats);
+    LongSupplier configuredTimeSource = config.getTimeSource();
+    timeSource = configuredTimeSource != null ? configuredTimeSource : System::nanoTime;
+    startTime = timeSource.getAsLong();
     this.delayNanos = delay.toNanos();
   }
 
   @Override
   public boolean tryAcquirePermit() {
-    if (System.nanoTime() - startTime >= delayNanos) {
+    if (timeSource.getAsLong() - startTime >= delayNanos) {
       breaker.halfOpen();
       return breaker.tryAcquirePermit();
     }
@@ -40,7 +45,7 @@ class OpenState<R> extends CircuitState<R> {
 
   @Override
   public Duration getRemainingDelay() {
-    long elapsedTime = System.nanoTime() - startTime;
+    long elapsedTime = timeSource.getAsLong() - startTime;
     long remainingDelay = delayNanos - elapsedTime;
     return Duration.ofNanos(Math.max(remainingDelay, 0));
   }
