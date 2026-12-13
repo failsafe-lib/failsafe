@@ -23,6 +23,8 @@ import dev.failsafe.spi.FailurePolicy;
 import dev.failsafe.spi.PolicyExecutor;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -39,6 +41,16 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
   /** Writes guarded by "this" */
   protected final AtomicReference<CircuitState<R>> state = new AtomicReference<>();
 
+  /**
+   * States that admitted executions via {@link #tryAcquirePermit()} on the current thread, most
+   * recent first. A recorded result is applied to the state that admitted the execution, so a
+   * result from before a transition cannot move the breaker from its new state or release a
+   * permit the admitting state never gave out, such as a half-open trial permit for an execution
+   * that was admitted while closed. Results recorded without a preceding permit acquisition on
+   * the thread are applied to the current state.
+   */
+  private final ThreadLocal<Deque<CircuitState<R>>> acquiredStates = new ThreadLocal<>();
+
   public CircuitBreakerImpl(CircuitBreakerConfig<R> config) {
     this.config = config;
     state.set(new ClosedState<>(this));
@@ -51,7 +63,45 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
 
   @Override
   public boolean tryAcquirePermit() {
-    return state.get().tryAcquirePermit();
+    CircuitState<R> admittingState = acquirePermitState();
+    if (admittingState == null)
+      return false;
+
+    Deque<CircuitState<R>> acquired = acquiredStates.get();
+    if (acquired == null) {
+      acquired = new ArrayDeque<>();
+      acquiredStates.set(acquired);
+    }
+    acquired.push(admittingState);
+    return true;
+  }
+
+  /**
+   * Tries to acquire a permit, returning the state that admitted the execution, or {@code null}
+   * if no permit could be acquired. The admitting state is read and its permit taken while
+   * holding the transition lock, so the returned state is the one that was current when the
+   * permit was taken.
+   */
+  protected CircuitState<R> acquirePermitState() {
+    synchronized (this) {
+      return state.get().tryAcquirePermit() ? state.get() : null;
+    }
+  }
+
+  /**
+   * Returns the state that admitted the execution whose result is being recorded on this thread,
+   * or the current state if the execution was not admitted via {@link #tryAcquirePermit()} on
+   * this thread.
+   */
+  private CircuitState<R> recordingState() {
+    Deque<CircuitState<R>> acquired = acquiredStates.get();
+    if (acquired == null || acquired.isEmpty())
+      return state.get();
+
+    CircuitState<R> admittingState = acquired.pop();
+    if (acquired.isEmpty())
+      acquiredStates.remove();
+    return admittingState;
   }
 
   @Override
@@ -136,7 +186,15 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
 
   @Override
   public void recordSuccess() {
-    state.get().recordSuccess();
+    recordingState().recordSuccess();
+  }
+
+  /**
+   * Records a success for an execution admitted by {@code admittingState}, or for the current
+   * state if {@code admittingState} is {@code null}.
+   */
+  protected void recordSuccess(CircuitState<R> admittingState) {
+    (admittingState != null ? admittingState : state.get()).recordSuccess();
   }
 
   @Override
@@ -146,9 +204,9 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
 
   protected void recordResult(R result, Throwable exception) {
     if (isFailure(result, exception))
-      state.get().recordFailure(null);
+      recordingState().recordFailure(null);
     else
-      state.get().recordSuccess();
+      recordingState().recordSuccess();
   }
 
   /**
@@ -156,12 +214,24 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
    */
   protected void transitionTo(State newState, EventListener<CircuitBreakerStateChangedEvent> listener,
     ExecutionContext<R> context) {
+    transitionTo(null, newState, listener, context);
+  }
+
+  /**
+   * Transitions to the {@code newState} if not already in that state and calls any associated event listener.
+   * When {@code fromState} is not {@code null}, the transition only happens while {@code fromState} is still the
+   * current state, so a state the breaker has already left cannot move it again: a stale half-open state cannot
+   * close a breaker its trial failure opened, a stale closed state cannot open a newer closed state on its old
+   * failure count, and a stale open state cannot half-open a newer open state before its delay has elapsed.
+   */
+  protected void transitionTo(CircuitState<R> fromState, State newState,
+    EventListener<CircuitBreakerStateChangedEvent> listener, ExecutionContext<R> context) {
     boolean transitioned = false;
     State currentState;
 
     synchronized (this) {
       currentState = getState();
-      if (!getState().equals(newState)) {
+      if ((fromState == null || state.get() == fromState) && !getState().equals(newState)) {
         switch (newState) {
           case CLOSED:
             state.set(new ClosedState<>(this));
@@ -190,7 +260,16 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
    * Records an execution failure.
    */
   protected void recordExecutionFailure(ExecutionContext<R> context) {
-    state.get().recordFailure(context);
+    recordingState().recordFailure(context);
+  }
+
+  /**
+   * Records a failure for an execution admitted by {@code admittingState}, or for the current
+   * state if {@code admittingState} is {@code null}, and considers the {@code context} when
+   * computing the delay before the circuit breaker will transition to half open.
+   */
+  protected void recordExecutionFailure(CircuitState<R> admittingState, ExecutionContext<R> context) {
+    (admittingState != null ? admittingState : state.get()).recordFailure(context);
   }
 
   /**
@@ -199,6 +278,27 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
    */
   protected void open(ExecutionContext<R> context) {
     transitionTo(State.OPEN, config.getOpenListener(), context);
+  }
+
+  /**
+   * Opens the circuit breaker if {@code fromState} is still the current state.
+   */
+  protected void open(CircuitState<R> fromState, ExecutionContext<R> context) {
+    transitionTo(fromState, State.OPEN, config.getOpenListener(), context);
+  }
+
+  /**
+   * Closes the circuit breaker if {@code fromState} is still the current state.
+   */
+  protected void close(CircuitState<R> fromState) {
+    transitionTo(fromState, State.CLOSED, config.getCloseListener(), null);
+  }
+
+  /**
+   * Half-opens the circuit breaker if {@code fromState} is still the current state.
+   */
+  protected void halfOpen(CircuitState<R> fromState) {
+    transitionTo(fromState, State.HALF_OPEN, config.getHalfOpenListener(), null);
   }
 
   @Override
