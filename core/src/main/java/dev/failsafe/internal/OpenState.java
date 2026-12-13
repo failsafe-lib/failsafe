@@ -31,8 +31,11 @@ class OpenState<R> extends CircuitState<R> {
   @Override
   public boolean tryAcquirePermit() {
     if (System.nanoTime() - startTime >= delayNanos) {
-      breaker.halfOpen();
-      return breaker.tryAcquirePermit();
+      // Only half-open while this state is still current. If the breaker has moved on, the
+      // current state decides whether a permit is available, so a newer open state is not
+      // half-opened before its own delay has elapsed.
+      breaker.halfOpen(this);
+      return breaker.acquirePermitState() != null;
     }
 
     return false;
