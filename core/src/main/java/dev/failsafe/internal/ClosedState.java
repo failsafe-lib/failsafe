@@ -50,7 +50,7 @@ class ClosedState<R> extends CircuitState<R> {
       double failureRateThreshold = config.getFailureRateThreshold();
       if ((failureRateThreshold != 0 && stats.getFailureRate() >= failureRateThreshold) || (failureRateThreshold == 0
         && stats.getFailureCount() >= config.getFailureThreshold()))
-        breaker.open(context);
+        breaker.open(this, context);
     }
   }
 

@@ -30,6 +30,9 @@ import dev.failsafe.CircuitBreaker;
 public class CircuitBreakerExecutor<R> extends PolicyExecutor<R> {
   private final CircuitBreakerImpl<R> circuitBreaker;
 
+  /** The state that admitted the current attempt, whose result is recorded back into it */
+  private volatile CircuitState<R> admittingState;
+
   public CircuitBreakerExecutor(CircuitBreakerImpl<R> circuitBreaker, int policyIndex) {
     super(circuitBreaker, policyIndex);
     this.circuitBreaker = circuitBreaker;
@@ -37,19 +40,20 @@ public class CircuitBreakerExecutor<R> extends PolicyExecutor<R> {
 
   @Override
   protected ExecutionResult<R> preExecute() {
-    return circuitBreaker.tryAcquirePermit() ?
+    admittingState = circuitBreaker.acquirePermitState();
+    return admittingState != null ?
       null :
       ExecutionResult.exception(new CircuitBreakerOpenException(circuitBreaker));
   }
 
   @Override
   public void onSuccess(ExecutionResult<R> result) {
-    circuitBreaker.recordSuccess();
+    circuitBreaker.recordSuccess(admittingState);
   }
 
   @Override
   protected ExecutionResult<R> onFailure(ExecutionContext<R> context, ExecutionResult<R> result) {
-    circuitBreaker.recordExecutionFailure(context);
+    circuitBreaker.recordExecutionFailure(admittingState, context);
     return result;
   }
 }

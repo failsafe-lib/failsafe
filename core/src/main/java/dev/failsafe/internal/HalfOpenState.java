@@ -23,10 +23,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 class HalfOpenState<R> extends CircuitState<R> {
   protected final AtomicInteger permittedExecutions = new AtomicInteger();
+  private final int capacity;
 
   public HalfOpenState(CircuitBreakerImpl<R> breaker) {
     super(breaker, CircuitStats.create(breaker, capacityFor(breaker), false, null));
-    permittedExecutions.set(capacityFor(breaker));
+    capacity = capacityFor(breaker);
+    permittedExecutions.set(capacity);
   }
 
   @Override
@@ -36,7 +38,9 @@ class HalfOpenState<R> extends CircuitState<R> {
 
   @Override
   public void releasePermit() {
-    permittedExecutions.incrementAndGet();
+    // Never hand back more permits than the capacity, so a result recorded for an execution
+    // that took no trial permit cannot raise the number of trials above the capacity
+    permittedExecutions.getAndUpdate(permits -> permits >= capacity ? permits : permits + 1);
   }
 
   @Override
@@ -84,9 +88,9 @@ class HalfOpenState<R> extends CircuitState<R> {
     }
 
     if (successesExceeded)
-      breaker.close();
+      breaker.close(this);
     else if (failuresExceeded)
-      breaker.open(context);
+      breaker.open(this, context);
   }
 
   /**
