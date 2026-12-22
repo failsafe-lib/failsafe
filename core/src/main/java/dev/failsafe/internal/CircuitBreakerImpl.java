@@ -51,7 +51,14 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
 
   @Override
   public boolean tryAcquirePermit() {
-    return state.get().tryAcquirePermit();
+    return admit() != null;
+  }
+
+  /**
+   * Tries to acquire a permit. Returns the state that gave it, else {@code null}.
+   */
+  CircuitState<R> admit() {
+    return state.get().admit();
   }
 
   @Override
@@ -156,12 +163,21 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
    */
   protected void transitionTo(State newState, EventListener<CircuitBreakerStateChangedEvent> listener,
     ExecutionContext<R> context) {
+    transitionTo(null, newState, listener, context);
+  }
+
+  /**
+   * Transitions to the {@code newState} on behalf of {@code from}, unless the circuit breaker has already left that
+   * state. A {@code null} {@code from} always transitions.
+   */
+  private void transitionTo(CircuitState<R> from, State newState,
+    EventListener<CircuitBreakerStateChangedEvent> listener, ExecutionContext<R> context) {
     boolean transitioned = false;
     State currentState;
 
     synchronized (this) {
       currentState = getState();
-      if (!getState().equals(newState)) {
+      if ((from == null || from == state.get()) && !getState().equals(newState)) {
         switch (newState) {
           case CLOSED:
             state.set(new ClosedState<>(this));
@@ -194,11 +210,25 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
   }
 
   /**
-   * Opens the circuit breaker and considers the {@code context} when computing the delay before the circuit breaker
-   * will transition to half open.
+   * Opens the circuit breaker, if it is still in the {@code from} state, and considers the {@code context} when
+   * computing the delay before the circuit breaker will transition to half open.
    */
-  protected void open(ExecutionContext<R> context) {
-    transitionTo(State.OPEN, config.getOpenListener(), context);
+  void open(CircuitState<R> from, ExecutionContext<R> context) {
+    transitionTo(from, State.OPEN, config.getOpenListener(), context);
+  }
+
+  /**
+   * Closes the circuit breaker, if it is still in the {@code from} state.
+   */
+  void close(CircuitState<R> from) {
+    transitionTo(from, State.CLOSED, config.getCloseListener(), null);
+  }
+
+  /**
+   * Half-opens the circuit breaker, if it is still in the {@code from} state.
+   */
+  void halfOpen(CircuitState<R> from) {
+    transitionTo(from, State.HALF_OPEN, config.getHalfOpenListener(), null);
   }
 
   @Override

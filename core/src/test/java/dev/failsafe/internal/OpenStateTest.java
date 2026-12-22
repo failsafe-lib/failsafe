@@ -21,6 +21,7 @@ import org.testng.annotations.Test;
 
 import java.time.Duration;
 
+import static dev.failsafe.internal.InternalTesting.stateFor;
 import static org.testng.Assert.*;
 
 @Test
@@ -31,7 +32,7 @@ public class OpenStateTest {
       .withDelay(Duration.ofMillis(100))
       .build();
     breaker.open();
-    OpenState<Object> state = new OpenState<>(breaker, new ClosedState<>(breaker), breaker.getConfig().getDelay());
+    OpenState<Object> state = stateFor(breaker);
     assertTrue(breaker.isOpen());
     assertFalse(state.tryAcquirePermit());
 

@@ -124,6 +124,10 @@ public interface CircuitBreaker<R> extends Policy<R> {
   /**
    * Tries to acquire a permit to use the circuit breaker and returns whether a permit was acquired. Permission will be
    * automatically released when a result or failure is recorded.
+   * <p>
+   * A result that is recorded with the methods of this interface counts for the state that the circuit breaker is in at
+   * that moment, which might not be the state that gave the permit. Executions that are run through Failsafe don't have
+   * this limitation.
    *
    * @see #recordResult(Object)
    * @see #recordException(Throwable)

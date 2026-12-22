@@ -25,8 +25,8 @@ class ClosedState<R> extends CircuitState<R> {
   }
 
   @Override
-  public boolean tryAcquirePermit() {
-    return true;
+  CircuitState<R> admit() {
+    return this;
   }
 
   @Override
@@ -50,7 +50,7 @@ class ClosedState<R> extends CircuitState<R> {
       double failureRateThreshold = config.getFailureRateThreshold();
       if ((failureRateThreshold != 0 && stats.getFailureRate() >= failureRateThreshold) || (failureRateThreshold == 0
         && stats.getFailureCount() >= config.getFailureThreshold()))
-        breaker.open(context);
+        breaker.open(this, context);
     }
   }
 

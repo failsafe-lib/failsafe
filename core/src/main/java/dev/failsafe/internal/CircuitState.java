@@ -67,7 +67,15 @@ abstract class CircuitState<R> {
   void checkThreshold(ExecutionContext<R> context) {
   }
 
-  abstract boolean tryAcquirePermit();
+  boolean tryAcquirePermit() {
+    return admit() != null;
+  }
+
+  /**
+   * Tries to acquire a permit. Returns the state that gave it, which is a newer one if this state had to transition
+   * first, else {@code null}.
+   */
+  abstract CircuitState<R> admit();
 
   void releasePermit() {
   }
