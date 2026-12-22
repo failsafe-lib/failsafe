@@ -61,6 +61,14 @@ public class CircuitBreakerExecutor<R> extends PolicyExecutor<R> {
   }
 
   /**
+   * An attempt without a result says nothing about the health of the system, so it only gives its permit back.
+   */
+  @Override
+  protected void onNoResult() {
+    recordingState().releasePermit();
+  }
+
+  /**
    * An attempt that was admitted before a transition says nothing about the state after it, and has no permit of that
    * state to release. So its result goes to the state that admitted it.
    */
