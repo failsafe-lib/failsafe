@@ -31,7 +31,11 @@ class HalfOpenState<R> extends CircuitState<R> {
 
   @Override
   CircuitState<R> admit() {
-    return permittedExecutions.getAndUpdate(permits -> permits == 0 ? 0 : permits - 1) > 0 ? this : null;
+    if (permittedExecutions.getAndUpdate(permits -> permits == 0 ? 0 : permits - 1) == 0)
+      return null;
+
+    // The permit may be one that was released after the circuit breaker left this state
+    return breaker.isCurrent(this) ? this : breaker.admit();
   }
 
   @Override
@@ -58,7 +62,7 @@ class HalfOpenState<R> extends CircuitState<R> {
    * Else the circuit is opened or closed based on whether the failure threshold was exceeded.
    */
   @Override
-  synchronized void checkThreshold(ExecutionContext<R> context) {
+  synchronized Runnable checkThreshold(ExecutionContext<R> context) {
     boolean successesExceeded;
     boolean failuresExceeded;
 
@@ -84,9 +88,10 @@ class HalfOpenState<R> extends CircuitState<R> {
     }
 
     if (successesExceeded)
-      breaker.close(this);
+      return breaker.close(this);
     else if (failuresExceeded)
-      breaker.open(this, context);
+      return breaker.open(this, context);
+    return CircuitBreakerImpl.NO_NOTIFICATION;
   }
 
   /**

@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static dev.failsafe.internal.InternalTesting.stateFor;
+import static dev.failsafe.testing.Testing.ignoreExceptions;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
@@ -231,5 +232,73 @@ public class CircuitBreakerLateResultTest {
 
     // Then
     assertTrue(acquiredInTime.get());
+  }
+
+  /**
+   * Asserts that a half-open state gives no permit once its trial failed and the circuit breaker is open again.
+   */
+  public void shouldNotAdmitFromHalfOpenStateThatWasLeft() {
+    // Given
+    CircuitBreaker<Object> breaker = CircuitBreaker.ofDefaults();
+    breaker.halfOpen();
+    CircuitState<Object> halfOpen = stateFor(breaker);
+    assertTrue(breaker.tryAcquirePermit());
+    breaker.recordFailure();
+    assertTrue(breaker.isOpen());
+
+    // When / Then
+    assertFalse(halfOpen.tryAcquirePermit());
+  }
+
+  /**
+   * Asserts that an open listener can wait for an execution that was admitted before the circuit breaker opened.
+   */
+  public void shouldNotBlockExecutionAdmittedWhileClosedWhileOpenListenerRuns() throws Exception {
+    // Given
+    AtomicReference<Call> slow = new AtomicReference<>();
+    AtomicBoolean endedInTime = new AtomicBoolean();
+    CircuitBreaker<Object> breaker = CircuitBreaker.builder().onOpen(e -> {
+      slow.get().end.countDown();
+      slow.get().thread.join(2000);
+      endedInTime.set(!slow.get().thread.isAlive());
+    }).build();
+    slow.set(new Call(breaker));
+
+    // When
+    ignoreExceptions(() -> Failsafe.with(breaker).run(() -> {
+      throw new IllegalStateException();
+    }));
+
+    // Then
+    assertTrue(breaker.isOpen());
+    assertTrue(endedInTime.get());
+  }
+
+  /**
+   * Asserts that a close listener can wait for another trial of the half-open state.
+   */
+  public void shouldNotBlockOtherTrialWhileCloseListenerRuns() throws Exception {
+    // Given
+    AtomicReference<Call> slow = new AtomicReference<>();
+    AtomicBoolean endedInTime = new AtomicBoolean();
+    CircuitBreaker<Object> breaker = CircuitBreaker.builder()
+      .withSuccessThreshold(1, 2)
+      .withDelay(Duration.ZERO)
+      .onClose(e -> {
+        slow.get().end.countDown();
+        slow.get().thread.join(2000);
+        endedInTime.set(!slow.get().thread.isAlive());
+      })
+      .build();
+    breaker.open();
+    slow.set(new Call(breaker));
+
+    // When
+    Failsafe.with(breaker).run(() -> {
+    });
+
+    // Then
+    assertTrue(breaker.isClosed());
+    assertTrue(endedInTime.get());
   }
 }

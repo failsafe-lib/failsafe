@@ -31,7 +31,7 @@ class OpenState<R> extends CircuitState<R> {
   @Override
   CircuitState<R> admit() {
     if (System.nanoTime() - startTime >= delayNanos) {
-      breaker.halfOpen(this);
+      breaker.halfOpen(this).run();
       return breaker.admit();
     }
 

@@ -30,7 +30,10 @@ import dev.failsafe.CircuitBreaker;
 public class CircuitBreakerExecutor<R> extends PolicyExecutor<R> {
   private final CircuitBreakerImpl<R> circuitBreaker;
 
-  /** The state that admitted the latest attempt. {@code null} if results are recorded without an attempt. */
+  /**
+   * The state that admitted the latest attempt. {@code null} if results are recorded without an attempt. Attempts that
+   * overlap, which takes a retry inside of a timeout inside of another retry, share it.
+   */
   private volatile CircuitState<R> admittedBy;
 
   public CircuitBreakerExecutor(CircuitBreakerImpl<R> circuitBreaker, int policyIndex) {

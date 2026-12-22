@@ -34,6 +34,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * @see CircuitBreakerOpenException
  */
 public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R>, DelayablePolicy<R> {
+  static final Runnable NO_NOTIFICATION = () -> {
+  };
+
   private final CircuitBreakerConfig<R> config;
 
   /** Writes guarded by "this" */
@@ -59,6 +62,10 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
    */
   CircuitState<R> admit() {
     return state.get().admit();
+  }
+
+  boolean isCurrent(CircuitState<R> state) {
+    return this.state.get() == state;
   }
 
   @Override
@@ -163,43 +170,46 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
    */
   protected void transitionTo(State newState, EventListener<CircuitBreakerStateChangedEvent> listener,
     ExecutionContext<R> context) {
-    transitionTo(null, newState, listener, context);
+    transitionTo(null, newState, listener, context).run();
   }
 
   /**
    * Transitions to the {@code newState} on behalf of {@code from}, unless the circuit breaker has already left that
-   * state. A {@code null} {@code from} always transitions.
+   * state. A {@code null} {@code from} always transitions. Returns the call of the {@code listener}, which the caller has
+   * to run after it released its locks.
    */
-  private void transitionTo(CircuitState<R> from, State newState,
+  private Runnable transitionTo(CircuitState<R> from, State newState,
     EventListener<CircuitBreakerStateChangedEvent> listener, ExecutionContext<R> context) {
-    boolean transitioned = false;
-    State currentState;
+    State previousState;
 
     synchronized (this) {
-      currentState = getState();
-      if ((from == null || from == state.get()) && !getState().equals(newState)) {
-        switch (newState) {
-          case CLOSED:
-            state.set(new ClosedState<>(this));
-            break;
-          case OPEN:
-            Duration computedDelay = computeDelay(context);
-            state.set(new OpenState<>(this, state.get(), computedDelay != null ? computedDelay : config.getDelay()));
-            break;
-          case HALF_OPEN:
-            state.set(new HalfOpenState<>(this));
-            break;
-        }
-        transitioned = true;
+      previousState = getState();
+      if ((from != null && !isCurrent(from)) || previousState.equals(newState))
+        return NO_NOTIFICATION;
+
+      switch (newState) {
+        case CLOSED:
+          state.set(new ClosedState<>(this));
+          break;
+        case OPEN:
+          Duration computedDelay = computeDelay(context);
+          state.set(new OpenState<>(this, state.get(), computedDelay != null ? computedDelay : config.getDelay()));
+          break;
+        case HALF_OPEN:
+          state.set(new HalfOpenState<>(this));
+          break;
       }
     }
 
-    if (transitioned && listener != null) {
+    if (listener == null)
+      return NO_NOTIFICATION;
+
+    return () -> {
       try {
-        listener.accept(new CircuitBreakerStateChangedEvent(currentState));
+        listener.accept(new CircuitBreakerStateChangedEvent(previousState));
       } catch (Throwable ignore) {
       }
-    }
+    };
   }
 
   /**
@@ -211,24 +221,24 @@ public class CircuitBreakerImpl<R> implements CircuitBreaker<R>, FailurePolicy<R
 
   /**
    * Opens the circuit breaker, if it is still in the {@code from} state, and considers the {@code context} when
-   * computing the delay before the circuit breaker will transition to half open.
+   * computing the delay before the circuit breaker will transition to half open. Returns the listener call to run.
    */
-  void open(CircuitState<R> from, ExecutionContext<R> context) {
-    transitionTo(from, State.OPEN, config.getOpenListener(), context);
+  Runnable open(CircuitState<R> from, ExecutionContext<R> context) {
+    return transitionTo(from, State.OPEN, config.getOpenListener(), context);
   }
 
   /**
-   * Closes the circuit breaker, if it is still in the {@code from} state.
+   * Closes the circuit breaker, if it is still in the {@code from} state. Returns the listener call to run.
    */
-  void close(CircuitState<R> from) {
-    transitionTo(from, State.CLOSED, config.getCloseListener(), null);
+  Runnable close(CircuitState<R> from) {
+    return transitionTo(from, State.CLOSED, config.getCloseListener(), null);
   }
 
   /**
-   * Half-opens the circuit breaker, if it is still in the {@code from} state.
+   * Half-opens the circuit breaker, if it is still in the {@code from} state. Returns the listener call to run.
    */
-  void halfOpen(CircuitState<R> from) {
-    transitionTo(from, State.HALF_OPEN, config.getHalfOpenListener(), null);
+  Runnable halfOpen(CircuitState<R> from) {
+    return transitionTo(from, State.HALF_OPEN, config.getHalfOpenListener(), null);
   }
 
   @Override
