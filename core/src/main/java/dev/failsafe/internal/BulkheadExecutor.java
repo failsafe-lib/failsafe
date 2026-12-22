@@ -100,4 +100,9 @@ public class BulkheadExecutor<R> extends PolicyExecutor<R> {
     bulkhead.releasePermit();
     return result;
   }
+
+  @Override
+  protected void onNoResult() {
+    bulkhead.releasePermit();
+  }
 }

@@ -101,6 +101,11 @@ public abstract class PolicyExecutor<R> {
     return execution -> {
       CompletableFuture<ExecutionResult<R>> promise = new CompletableFuture<>();
       Runnable runnable = () -> innerFn.apply(execution)
+        .whenComplete((r, error) -> {
+          // A null result of a future that is done means that the attempt was cancelled, not that a result will follow
+          if (error != null || (r == null && future.isDone()))
+            handleNoResult(execution);
+        })
         .thenCompose(r -> r == null ? ExecutionResult.nullFuture() : postExecuteAsync(execution, r, scheduler, future))
         .whenComplete((postResult, postError) -> {
           if (postError != null)
@@ -186,6 +191,23 @@ public abstract class PolicyExecutor<R> {
   }
 
   /**
+   * Performs handling for an async execution attempt that ended without a result. This does not lock, since it is called
+   * while the future is locked if that was cancelled.
+   */
+  private void handleNoResult(AsyncExecutionInternal<R> execution) {
+    if (execution.isAsyncExecution()) {
+      // A retry may have been scheduled in the meantime
+      AsyncExecutionInternal<R> latest = (AsyncExecutionInternal<R>) execution.getLatest();
+      // If the attempt has started, its result is still going to be recorded
+      if ((latest.isPreExecuted() && !latest.isRecorded()) || latest.isPostExecuted(policyIndex))
+        return;
+      latest.setPostExecuted(policyIndex);
+    }
+
+    onNoResult();
+  }
+
+  /**
    * Returns whether the {@code result} is a success according to the policy. If the {code result} has no result, it is
    * not a failure.
    */
@@ -196,6 +218,15 @@ public abstract class PolicyExecutor<R> {
       return failurePolicy.isFailure(result.getResult(), result.getException());
     else
       return result.getException() != null;
+  }
+
+  /**
+   * Called when an async execution attempt that {@link #preExecute() pre-execute} let through ends without a result, such
+   * as when it is cancelled or rejected by the scheduler before it starts. Neither {@link #onSuccess(ExecutionResult)} nor
+   * {@link #onFailure(ExecutionContext, ExecutionResult)} is called for the attempt. A policy that acquired something for
+   * the attempt should release it here.
+   */
+  protected void onNoResult() {
   }
 
   /**

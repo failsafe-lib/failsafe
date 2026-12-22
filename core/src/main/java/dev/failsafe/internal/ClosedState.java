@@ -25,8 +25,8 @@ class ClosedState<R> extends CircuitState<R> {
   }
 
   @Override
-  public boolean tryAcquirePermit() {
-    return true;
+  CircuitState<R> admit() {
+    return this;
   }
 
   @Override
@@ -43,15 +43,16 @@ class ClosedState<R> extends CircuitState<R> {
    * Checks to see if the executions and failure thresholds have been exceeded, opening the circuit if so.
    */
   @Override
-  synchronized void checkThreshold(ExecutionContext<R> context) {
+  synchronized Runnable checkThreshold(ExecutionContext<R> context) {
     // Execution threshold can only be set for time based thresholding
     if (stats.getExecutionCount() >= config.getFailureExecutionThreshold()) {
       // Failure rate threshold can only be set for time based thresholding
       double failureRateThreshold = config.getFailureRateThreshold();
       if ((failureRateThreshold != 0 && stats.getFailureRate() >= failureRateThreshold) || (failureRateThreshold == 0
         && stats.getFailureCount() >= config.getFailureThreshold()))
-        breaker.open(context);
+        return breaker.open(this, context);
     }
+    return CircuitBreakerImpl.NO_NOTIFICATION;
   }
 
   /**

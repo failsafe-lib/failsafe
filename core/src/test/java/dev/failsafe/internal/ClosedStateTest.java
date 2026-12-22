@@ -18,6 +18,7 @@ package dev.failsafe.internal;
 import dev.failsafe.CircuitBreaker;
 import org.testng.annotations.Test;
 
+import static dev.failsafe.internal.InternalTesting.stateFor;
 import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertTrue;
 
@@ -30,7 +31,7 @@ public class ClosedStateTest {
     // Given
     CircuitBreakerImpl<Object> breaker = (CircuitBreakerImpl<Object>) CircuitBreaker.ofDefaults();
     breaker.close();
-    ClosedState<Object> state = new ClosedState<>(breaker);
+    ClosedState<Object> state = stateFor(breaker);
     assertFalse(breaker.isOpen());
 
     // When
@@ -49,7 +50,7 @@ public class ClosedStateTest {
       .withFailureThreshold(2, 3)
       .build();
     breaker.close();
-    ClosedState<Object> state = new ClosedState<>(breaker);
+    ClosedState<Object> state = stateFor(breaker);
 
     // When
     state.recordFailure(null);
@@ -70,7 +71,7 @@ public class ClosedStateTest {
       .withFailureThreshold(3)
       .build();
     breaker.close();
-    ClosedState<Object> state = new ClosedState<>(breaker);
+    ClosedState<Object> state = stateFor(breaker);
 
     // When
     state.recordFailure(null);
@@ -91,7 +92,7 @@ public class ClosedStateTest {
     // Given
     CircuitBreakerImpl<Object> breaker = (CircuitBreakerImpl<Object>) CircuitBreaker.ofDefaults();
     breaker.close();
-    ClosedState<Object> state = new ClosedState<>(breaker);
+    ClosedState<Object> state = stateFor(breaker);
     assertTrue(breaker.isClosed());
 
     // When
@@ -110,7 +111,7 @@ public class ClosedStateTest {
       .withFailureThreshold(3, 4)
       .build();
     breaker.close();
-    ClosedState<Object> state = new ClosedState<>(breaker);
+    ClosedState<Object> state = stateFor(breaker);
     assertTrue(breaker.isClosed());
 
     // When / Then
@@ -130,7 +131,7 @@ public class ClosedStateTest {
       .withFailureThreshold(2)
       .build();
     breaker.close();
-    ClosedState<Object> state = new ClosedState<>(breaker);
+    ClosedState<Object> state = stateFor(breaker);
     assertTrue(breaker.isClosed());
 
     // When / Then

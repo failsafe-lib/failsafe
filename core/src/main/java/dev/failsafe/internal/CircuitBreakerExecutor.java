@@ -30,6 +30,12 @@ import dev.failsafe.CircuitBreaker;
 public class CircuitBreakerExecutor<R> extends PolicyExecutor<R> {
   private final CircuitBreakerImpl<R> circuitBreaker;
 
+  /**
+   * The state that admitted the latest attempt. {@code null} if results are recorded without an attempt. Attempts that
+   * overlap, which takes a retry inside of a timeout inside of another retry, share it.
+   */
+  private volatile CircuitState<R> admittedBy;
+
   public CircuitBreakerExecutor(CircuitBreakerImpl<R> circuitBreaker, int policyIndex) {
     super(circuitBreaker, policyIndex);
     this.circuitBreaker = circuitBreaker;
@@ -37,19 +43,37 @@ public class CircuitBreakerExecutor<R> extends PolicyExecutor<R> {
 
   @Override
   protected ExecutionResult<R> preExecute() {
-    return circuitBreaker.tryAcquirePermit() ?
+    admittedBy = circuitBreaker.admit();
+    return admittedBy != null ?
       null :
       ExecutionResult.exception(new CircuitBreakerOpenException(circuitBreaker));
   }
 
   @Override
   public void onSuccess(ExecutionResult<R> result) {
-    circuitBreaker.recordSuccess();
+    recordingState().recordSuccess();
   }
 
   @Override
   protected ExecutionResult<R> onFailure(ExecutionContext<R> context, ExecutionResult<R> result) {
-    circuitBreaker.recordExecutionFailure(context);
+    recordingState().recordFailure(context);
     return result;
+  }
+
+  /**
+   * An attempt without a result says nothing about the health of the system, so it only gives its permit back.
+   */
+  @Override
+  protected void onNoResult() {
+    recordingState().releasePermit();
+  }
+
+  /**
+   * An attempt that was admitted before a transition says nothing about the state after it, and has no permit of that
+   * state to release. So its result goes to the state that admitted it.
+   */
+  private CircuitState<R> recordingState() {
+    CircuitState<R> admittedBy = this.admittedBy;
+    return admittedBy != null ? admittedBy : circuitBreaker.state.get();
   }
 }
