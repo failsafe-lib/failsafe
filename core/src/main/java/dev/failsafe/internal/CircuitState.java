@@ -49,25 +49,46 @@ abstract class CircuitState<R> {
 
   public abstract State getState();
 
-  public synchronized void recordFailure(ExecutionContext<R> context) {
-    stats.recordFailure();
-    checkThreshold(context);
-    releasePermit();
+  public void recordFailure(ExecutionContext<R> context) {
+    Runnable notification;
+    synchronized (this) {
+      stats.recordFailure();
+      notification = checkThreshold(context);
+      releasePermit();
+    }
+    notification.run();
   }
 
-  public synchronized void recordSuccess() {
-    stats.recordSuccess();
-    checkThreshold(null);
-    releasePermit();
+  public void recordSuccess() {
+    Runnable notification;
+    synchronized (this) {
+      stats.recordSuccess();
+      notification = checkThreshold(null);
+      releasePermit();
+    }
+    notification.run();
   }
 
   public void handleConfigChange() {
   }
 
-  void checkThreshold(ExecutionContext<R> context) {
+  /**
+   * Transitions the circuit breaker if a threshold is met. Returns the call of the event listener, which the caller has
+   * to run after it released its locks, since a listener may wait for another execution.
+   */
+  Runnable checkThreshold(ExecutionContext<R> context) {
+    return CircuitBreakerImpl.NO_NOTIFICATION;
   }
 
-  abstract boolean tryAcquirePermit();
+  boolean tryAcquirePermit() {
+    return admit() != null;
+  }
+
+  /**
+   * Tries to acquire a permit. Returns the state that gave it, which is a newer one if this state had to transition
+   * first, else {@code null}.
+   */
+  abstract CircuitState<R> admit();
 
   void releasePermit() {
   }
